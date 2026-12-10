@@ -5,7 +5,7 @@
 **The 20× Faster Quad-Engine Browser Automation Super-Skill**  
 Merges **Browser Use (CDP + Cloud v4)**, **Chrome Live for Antigravity (`batch`, `extract`, Guardrails, Playbooks)**, and **Tencent BrowserSkill (`bsk`)** into one unified, ultra-fast skill.
 
-[![Tests](https://img.shields.io/badge/Guardrail%20Tests-9%2F9%20Passing-2F855A?style=flat-square)](#verify--stress-test)
+[![Tests](https://img.shields.io/badge/Tests-20%2F20%20Passing-2F855A?style=flat-square)](#verify--stress-test)
 [![Observer](https://img.shields.io/badge/Scoped%20Snapshot-7.6--23.8ms-0EA5E9?style=flat-square)](#performance-benchmarks)
 [![Token Savings](https://img.shields.io/badge/Token%20Savings-98.6%25-8B5CF6?style=flat-square)](#performance-benchmarks)
 [![License](https://img.shields.io/badge/License-MIT-blue?style=flat-square)](./LICENSE)
@@ -34,6 +34,18 @@ flowchart TB
   ROUTER -->|"Agent Window Borrowing"| MODEC["Mode C: bsk CLI\nExplicit Tab Borrow · @eN Refs · Canvas Clicks"]
   ROUTER -->|"Cloudflare / Parallel Geo-Fleet"| MODED["Mode D: Browser Use Cloud v4\nResidential Proxies · Stealth Chromium · LiveView"]
 ```
+
+---
+
+## Tencent BrowserSkill (`bsk`) Integration
+
+Mode C drives **your real, logged-in Chrome/Edge profile** through Tencent's extension. Tencent's `bsk` stays the backend and
+updates itself; this repo adds only an upgrade-proof bridge (`scripts/bsk_bridge.py`): binary discovery, live flag probing,
+`selfcheck` drift report, update check, and guarded `download` / `upload` batch steps. With `--backend auto`, a connected
+`bsk` browser is preferred over CDP (`BUM_PREFER=cdp` to flip). Extension:
+[Chrome](https://chromewebstore.google.com/detail/hhcmgoofomhgciiibhipgmgkgnoenaoi) ·
+[Edge](https://microsoftedge.microsoft.com/addons/detail/browserskill/emacgiaaaiojkkpkddmmdfhmokgmnikg) ·
+[upstream](https://github.com/Tencent/BrowserSkill).
 
 ---
 

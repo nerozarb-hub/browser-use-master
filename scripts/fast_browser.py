@@ -35,6 +35,7 @@ from guardrails import (
     wrap_untrusted_content,
 )
 from playbook_store import lookup_playbook
+import bsk_bridge as _bsk_bridge
 
 _HAS_HARNESS = False
 try:
@@ -337,28 +338,30 @@ def _assert_safe_url(url: str) -> None:
 
 
 def _bsk_available() -> bool:
-    if not shutil.which("bsk"):
-        return False
-    try:
-        out = subprocess.check_output(["bsk", "status", "--json"], text=True, stderr=subprocess.DEVNULL, timeout=3)
-        data = json.loads(out)
-        return bool(data.get("browsers"))
-    except Exception:
-        return False
+    return bool(_bsk_bridge.connected_browsers())
 
 
 def _select_backend(requested: str = "auto") -> str:
-    if requested in {"cdp", "bsk"}:
-        return requested
-    if _HAS_HARNESS:
-        try:
-            _bh_admin.ensure_daemon()
-            return "cdp"
-        except Exception:
-            pass
-    if _bsk_available():
+    """auto: a connected bsk browser (your real, logged-in profile) wins; CDP is the fallback.
+    Set BUM_PREFER=cdp to flip the order. An explicit --backend is always honoured."""
+    if requested == "cdp":
+        return "cdp"
+    if requested == "bsk":
+        if not _bsk_available():
+            raise RuntimeError(_bsk_bridge.connect_hint())
         return "bsk"
-    raise RuntimeError("No live browser backend found (neither browser-use CDP daemon nor connected bsk extension).")
+    prefer = os.environ.get("BUM_PREFER", "bsk").lower()
+    order = ["cdp", "bsk"] if prefer == "cdp" else ["bsk", "cdp"]
+    for be in order:
+        if be == "bsk" and _bsk_available():
+            return "bsk"
+        if be == "cdp" and _HAS_HARNESS:
+            try:
+                _bh_admin.ensure_daemon()
+                return "cdp"
+            except Exception:
+                pass
+    raise RuntimeError("No live browser backend found. " + _bsk_bridge.connect_hint())
 
 
 # ---------------------------------------------------------------------------
@@ -454,7 +457,7 @@ def _resolve_target_xy_cdp(target: Union[int, str], last_elements: List[Dict[str
 # ---------------------------------------------------------------------------
 
 def _bsk_cmd(args: List[str], timeout: int = 30) -> Dict[str, Any]:
-    proc = subprocess.run(["bsk", *args], text=True, capture_output=True, timeout=timeout)
+    proc = subprocess.run([_bsk_bridge.find_bsk() or "bsk", *args], text=True, capture_output=True, timeout=timeout)
     if proc.returncode != 0:
         raise RuntimeError(f"bsk {' '.join(args[:2])} failed: {proc.stderr.strip() or proc.stdout.strip()}")
     txt = proc.stdout.strip()
@@ -502,7 +505,7 @@ def _run_batch_bsk(steps: List[Dict[str, Any]], tab_id: Optional[str] = None) ->
     for step in steps:
         if step.get("url"):
             _assert_safe_url(str(step["url"]).strip())
-    sess = _bsk_cmd(["session", "start", "--no-focus", "--json"])
+    sess = _bsk_cmd(_bsk_bridge.session_start_args())
     sid = sess["session_id"]
     cur_tab: Optional[str] = str(tab_id) if tab_id else None
     ctx_id: Optional[str] = None
@@ -878,6 +881,28 @@ def _run_batch_bsk(steps: List[Dict[str, Any]], tab_id: Optional[str] = None) ->
                     res["text"] = redact_urls_in_text(res["text"])
                 out = wrap_untrusted_content(res if isinstance(res, dict) else {"raw": res})
 
+            elif action == "download":
+                # Captures a real browser download (e.g. AI Studio .wav) straight to disk. Needs a live ctx.
+                _sync_state(cur_tab)
+                tgt = step.get("target")
+                sel = (f'[data-bum-idx="{tgt}"]' if isinstance(tgt, int) else str(tgt)) if tgt is not None else None
+                dargs = _bsk_bridge.download_args(str(step["out"]), sid, selector=sel, tab_id=cur_tab,
+                                                  timeout=str(step.get("timeout", "2m")))
+                if ctx_id:
+                    dargs += ["--context", ctx_id]
+                res = _bsk_cmd(dargs, timeout=180)
+                out = {"downloaded": str(step["out"]), "result": res, "backend": "bsk"}
+
+            elif action == "upload":
+                _sync_state(cur_tab)
+                tgt = step.get("target")
+                sel = (f'[data-bum-idx="{tgt}"]' if isinstance(tgt, int) else str(tgt)) if tgt is not None else None
+                files = step["files"] if isinstance(step.get("files"), list) else [step["file"]]
+                uargs = _bsk_bridge.upload_args(files, sid, selector=sel, tab_id=cur_tab)
+                if ctx_id:
+                    uargs += ["--context", ctx_id]
+                out = {"uploaded": len(files), "result": _bsk_cmd(uargs, timeout=180), "backend": "bsk"}
+
             elif action == "done":
                 out = {"summary": step.get("summary", "Completed"), "sessionStopped": True}
 
@@ -892,7 +917,7 @@ def _run_batch_bsk(steps: List[Dict[str, Any]], tab_id: Optional[str] = None) ->
             })
             idx += 1
     finally:
-        subprocess.run(["bsk", "session", "stop", sid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([_bsk_bridge.find_bsk() or "bsk", "session", "stop", sid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return {
         "ok": True,
@@ -910,7 +935,7 @@ def _extract_many_bsk(urls: List[str], scroll_steps: int = 1) -> Dict[str, Any]:
     for u in target_urls:
         _assert_safe_url(u)
 
-    sess = _bsk_cmd(["session", "start", "--no-focus", "--json"])
+    sess = _bsk_cmd(_bsk_bridge.session_start_args())
     sid = sess["session_id"]
     results: List[Dict[str, Any]] = []
     cur_tab: Optional[str] = None
@@ -963,7 +988,7 @@ def _extract_many_bsk(urls: List[str], scroll_steps: int = 1) -> Dict[str, Any]:
             except Exception as exc:
                 results.append({"url": u, "error": str(exc)})
     finally:
-        subprocess.run(["bsk", "session", "stop", sid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run([_bsk_bridge.find_bsk() or "bsk", "session", "stop", sid], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
     return wrap_untrusted_content({
         "ok": True,
@@ -1257,6 +1282,7 @@ def main() -> int:
         print("  fast_browser.py snapshot [--selector CSS] [--max 80] [--ax] [--backend auto|cdp|bsk]")
         print("  fast_browser.py batch <steps.json | -> [--stealth] [--backend auto|cdp|bsk]")
         print("  fast_browser.py extract <url1> [url2 ...] [--backend auto|cdp|bsk]")
+        print("  fast_browser.py bsk {status|hint|selfcheck|update [--apply]}   # Tencent BrowserSkill bridge")
         return 0
 
     backend = "auto"
@@ -1266,6 +1292,9 @@ def main() -> int:
             backend = args[bi + 1]
 
     cmd = args[0]
+    if cmd == "bsk":
+        return _bsk_bridge.main(args[1:])
+
     if cmd == "snapshot":
         sel, max_items, ax = None, 80, False
         i = 1

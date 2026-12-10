@@ -18,3 +18,5 @@ jobs:
         run: python3 -m unittest discover -s tests -v
       - name: Verify CLI help output
         run: python3 scripts/fast_browser.py --help
+      - name: Verify bsk bridge CLI (works without bsk installed)
+        run: python3 scripts/fast_browser.py bsk hint

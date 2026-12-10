@@ -52,7 +52,7 @@ Traditional vision agents (GPT Astra / Operator) take **15–30s per step** and 
 | :--- | :--- | :--- | :--- |
 | **Default fast local automation, 1-roundtrip forms, scraping, multi-URL research** | **Mode A: Fast CDP Batch Engine** | `python3 scripts/fast_browser.py batch / extract` or `browser-use <<'PY'` | Zero extension install, ~25ms snapshots, 1-roundtrip pipelines, background tab reuse |
 | **Signed-in user tabs (`Alt+Shift+L`), 0-Token inline live preview, `relay popout`** | **Mode B: Chrome Live Bridge** *(if mounted)* | `chrome_live_monitor` + `chrome_live_batch` / `chrome_live_extract` | Auto-collapsed `Live · Active` tab groups, inline `ui://` screencast card, 3s-hold takeover shield |
-| **Explicit Agent Window borrowing (`bsk` daemon active)** | **Mode C: BSK Agent Window** | `bsk session start`, `bsk tab borrow` | `@eN` refs, Canvas image coordinates, `bsk request-help` |
+| **Your real, logged-in Chrome/Edge profile (Tencent extension connected) — preferred when available** | **Mode C: BSK Agent Window** | `fast_browser.py` (auto-selects bsk) or `bsk open/step/plan` | Existing logins, tab borrowing, `@eN` refs, real downloads/uploads, human hand-off |
 | **Cloudflare/DataDome blocks (`botChallenge: true`) or parallel cloud fleets** | **Mode D: Browser Use Cloud v4** | `api.browser-use.com/api/v4` (`start_remote_daemon`) | Residential geo-proxies (`us`, `uk`, `de`, `jp`), stealth Chromium, WebRTC `liveUrl` |
 
 ---
@@ -109,16 +109,35 @@ On macOS, if local Chrome shows the *"Allow remote debugging?"* prompt while run
 - Inspect `chrome_live_status` for tabs shared via `Alt+Shift+L` (`substate == "shared"`). **Never close shared tabs** — call `chrome_live_done` or `release` when finished.
 - Use `chrome_live_batch` for single-roundtrip pipelines and `relay popout` / `relay merge` for 2FA/QR/CAPTCHA handoffs.
 
-### 4.2 Tencent BSK (`bsk`, when installed)
+### 4.2 Tencent BSK (`bsk`) — backend for your real browser session
+Tencent's `bsk` CLI + browser extension are the **backend** and update themselves (`bsk update`, daemon auto-update).
+This skill only adds a thin, upgrade-proof layer on top (`scripts/bsk_bridge.py`): binary discovery, live `--help` flag
+probing (never hard-coded), update checks, and guarded `download`/`upload`. Nothing from Tencent is vendored.
+
+**One-time setup:** install the extension in the Chrome profile you are logged into —
+Chrome: https://chromewebstore.google.com/detail/hhcmgoofomhgciiibhipgmgkgnoenaoi ·
+Edge: https://microsoftedge.microsoft.com/addons/detail/browserskill/emacgiaaaiojkkpkddmmdfhmokgmnikg ·
+Upstream: https://github.com/Tencent/BrowserSkill. Keep a window of that profile open (the extension is per-profile).
+
 ```bash
-bsk session start --json
-bsk tab list --scope user --session <id>
-bsk tab borrow <tab_id> --session <id>
-bsk observe --session <id>
-bsk request-help --session <id> --prompt "Please complete 2FA/CAPTCHA"
-bsk tab return <tab_id> --session <id>
-bsk session stop <id>
+python3 scripts/fast_browser.py bsk status      # binary, version, connected browsers (+ install hint if none)
+python3 scripts/fast_browser.py bsk selfcheck   # verifies every bsk flag this skill uses still exists; reports drift
+python3 scripts/fast_browser.py bsk update      # asks Tencent's updater (add --apply to install)
 ```
+
+**Backend routing (`--backend auto`, default):** a connected `bsk` browser wins (your logins), CDP is the fallback.
+`BUM_PREFER=cdp` flips the order; `--backend bsk|cdp` forces one; `BSK_BROWSER=<id|label>` pins a profile.
+
+`batch` on the bsk backend additionally supports (guardrails apply: sensitive files blocked, downloads confined to `$HOME`
+and never into `.ssh/.aws/.gnupg/.bsk/.config/.gemini`):
+```json
+{ "action": "download", "target": "#download-btn", "out": "~/Downloads/vo_acne_clear.wav" }
+{ "action": "upload",   "target": "input[type=file]", "files": ["~/.browser-use-master/uploads/a.jpg"] }
+```
+
+Direct bsk (0.6.x) when you need it: `bsk open <url>`, `bsk observe`, `bsk step`, `bsk plan --steps '[...]'`,
+`bsk tab borrow <id>`, `bsk download --out`, `bsk upload --file`, `bsk request-help` (captcha/2FA hand-off), `bsk doctor`.
+Always `bsk session stop <id>` when done; never close tabs you did not open.
 
 ---
 
